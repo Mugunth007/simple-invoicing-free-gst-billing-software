@@ -157,4 +157,6 @@ def test_tool_list_stays_inside_a_sane_token_budget(mcp_call, company, writes_on
     # 151.7k since sales persons (#1456: `sales_person_id` on invoices_create and
     # invoices_update, `enable_sales_persons` on the company tools) added about
     # 170 bytes; the /api/sales-persons routes themselves are excluded.
-    assert all_bytes < 151_700, f"full profile grew to {all_bytes} bytes"
+    # 152k since the optional ledger_id filter on invoices_list (#1463), 21 bytes;
+    # the param carries no description, so there was nothing to shorten.
+    assert all_bytes < 152_000, f"full profile grew to {all_bytes} bytes"

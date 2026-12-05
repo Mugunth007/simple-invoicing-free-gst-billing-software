@@ -220,3 +220,43 @@ export function showsLastBillHint(
     && prefill.ledgerId === ledgerId && choice.ledgerId === ledgerId && choice.code === prefill.code,
   );
 }
+
+/**
+ * The notice in the "Creating a tax invoice from QT-…" box (#1463). A quotation or
+ * proforma keeps no place of supply, so for a customer with no GSTIN its tax was
+ * CGST + SGST, the shop's own state. When the bill starts at the state of the
+ * customer's last bill instead, its tax heads change, and this says so before
+ * saving. Empty when the heads are the same as the quotation's, when the place of
+ * supply is the shop's own state (or was set back to it), and for a customer with
+ * a GSTIN or with no earlier bill in another state.
+ */
+export function conversionTaxSplitNotice({
+  quotationInterstate,
+  lastBill,
+  ledgerId,
+  ledgerGst,
+  placeOfSupply,
+  companyGst,
+}: {
+  /** Whether the quotation's tax was IGST. */
+  quotationInterstate: boolean;
+  /** Where the customer's last bill went, as the lookup found it. A hand pick leaves it. */
+  lastBill: PlaceOfSupplyChoice | null;
+  ledgerId: string;
+  ledgerGst: string | null | undefined;
+  /** The bill's place of supply as it now stands. */
+  placeOfSupply: string;
+  companyGst?: string | null;
+}): string | null {
+  if (!lastBill || !ledgerId || lastBill.ledgerId !== ledgerId || ledgerGst?.trim()) return null;
+  const companyState = stateCode(companyGst);
+  if (!companyState || !placeOfSupply || placeOfSupply === companyState) return null;
+  const interstate = isInterstatePlaceOfSupply(placeOfSupply, companyGst);
+  if (interstate === quotationInterstate) return null;
+  const heads = (igst: boolean) => (igst ? 'IGST' : 'CGST + SGST');
+  const lastState = GST_STATES.find((state) => state.code === lastBill.code)?.name ?? lastBill.code;
+  return (
+    `Tax will now be ${heads(interstate)} instead of ${heads(quotationInterstate)}, because your last bill `
+    + `for this customer went to ${lastState}. The tax heads change; the total tax stays the same.`
+  );
+}

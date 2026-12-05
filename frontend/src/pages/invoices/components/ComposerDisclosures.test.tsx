@@ -127,6 +127,25 @@ describe('composer layout, issue 1214', () => {
     expect(source).not.toMatch(/setSavedPlaceOfSupply\(choice\)/);
   });
 
+  it('says in the quotation conversion box when the last bill changes the tax heads, review of 1480', () => {
+    const box = source.slice(at('data-testid="quotation-conversion-banner"'), at('{conversionOutOfDate ? ('));
+    // The second paragraph: after "Review it, …", before any warning.
+    expect(box.indexOf('Review it, scan any serials and save.')).toBeGreaterThan(-1);
+    expect(box.indexOf('<p className="muted-text" data-testid="quotation-conversion-tax-split">{conversionSplitNotice}</p>'))
+      .toBeGreaterThan(box.indexOf('Review it, scan any serials and save.'));
+    expect(source).toContain('quotationInterstate: conversion.quotation_interstate_supply ?? false');
+    expect(source).toContain('lastBill: lastBillFound,');
+    // A hand pick drops the hint but not the notice; a reset (after saving, or a cancel) drops both.
+    const handPick = source.slice(at('<PlaceOfSupplyField'), at('hint={showsLastBillHint'));
+    expect(handPick).not.toContain('setLastBillFound(null)');
+    expect(source).toMatch(/setLastBillPlace\(null\);\n\s*setLastBillFound\(null\);/);
+  });
+
+  it("applies the last bill's place of supply against the queued state, so a loader's pick is kept", () => {
+    expect(source).toContain('setPlaceOfSupplyChoice((cur) => (cur && cur.ledgerId === choice.ledgerId ? cur : choice));');
+    expect(source).not.toContain('setPlaceOfSupplyChoice(choice);');
+  });
+
   it('says "Prices include GST" in the Items header only while it is on', () => {
     expect(source).toMatch(/\{taxInclusive \? \(\s*<PricesIncludeGstNote/);
   });

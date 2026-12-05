@@ -115,6 +115,18 @@ describe('composer layout, issue 1214', () => {
     expect(at('<PlaceOfSupplyLine')).toBeLessThan(at('<PlaceOfSupplyField'));
   });
 
+  it("starts a customer with no GSTIN at their last bill's place of supply, with the hint, issue 1463", () => {
+    expect(source).toContain('fetchBills: fetchLastSalesBill');
+    expect(source).toContain('hint={showsLastBillHint(lastBillPlace, placeOfSupplyChoice, selectedLedgerId) ? LAST_BILL_PLACE_OF_SUPPLY_HINT : null}');
+    // A hand pick cancels any lookup still running and drops the hint before it sets the state.
+    const handPick = source.slice(at('<PlaceOfSupplyField'), at('hint={showsLastBillHint'));
+    expect(handPick.indexOf('lastPlaceLookupsRef.current.cancel();')).toBeGreaterThan(-1);
+    expect(handPick.indexOf('setLastBillPlace(null);')).toBeGreaterThan(-1);
+    expect(handPick.indexOf('lastPlaceLookupsRef.current.cancel();')).toBeLessThan(handPick.indexOf('setPlaceOfSupplyChoice({ ledgerId: selectedLedgerId, code })'));
+    // The prefill is a choice, never what a saved bill was saved with.
+    expect(source).not.toMatch(/setSavedPlaceOfSupply\(choice\)/);
+  });
+
   it('says "Prices include GST" in the Items header only while it is on', () => {
     expect(source).toMatch(/\{taxInclusive \? \(\s*<PricesIncludeGstNote/);
   });

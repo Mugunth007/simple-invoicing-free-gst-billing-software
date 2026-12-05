@@ -109,3 +109,114 @@ export function stalePlaceOfSupplyWarning(
     + `is now in ${buyerState} – ${name(buyerState)}. It won't change on its own, so check it before saving.`
   );
 }
+
+/** The hint under the place of supply while it is still the one taken from the customer's last bill (#1463). */
+export const LAST_BILL_PLACE_OF_SUPPLY_HINT = 'Same as your last bill for this customer. Change it if this one is going to another state.';
+
+/**
+ * Whether a new sale should look up the customer's last bill for its place of
+ * supply (#1463). Only a customer with no GSTIN, since a GSTIN already names
+ * the state; only a new sale by a seller with a GSTIN; and only while nothing
+ * has set the place of supply for this customer yet (a hand pick, or a copy,
+ * repeat or conversion that carries its own).
+ */
+export function looksUpLastPlaceOfSupply({
+  voucherType,
+  editing,
+  companyGst,
+  ledgerId,
+  ledgerGst,
+  choice,
+}: {
+  voucherType: string;
+  /** A saved invoice or quotation is open for editing. */
+  editing: boolean;
+  companyGst?: string | null;
+  ledgerId: string;
+  /** Undefined while the customer is not in the loaded list, so their GSTIN is not known. */
+  ledgerGst: string | null | undefined;
+  choice: PlaceOfSupplyChoice | null;
+}): boolean {
+  if (voucherType !== 'sales' || editing || !stateCode(companyGst) || !ledgerId) return false;
+  if (ledgerGst === undefined || ledgerGst?.trim()) return false;
+  return !(choice && choice.ledgerId === ledgerId);
+}
+
+export type LastSaleBill = {
+  ledger_id: number | null;
+  voucher_type: string;
+  status?: string;
+  place_of_supply?: string | null;
+};
+
+/**
+ * The place of supply to start a new sale at: that of the customer's newest
+ * sales bill (bills come newest first) that is not cancelled and has one. Empty
+ * when there is none, or when it is the seller's own state, which is the
+ * default anyway.
+ */
+export function lastBillPlaceOfSupply(bills: LastSaleBill[], ledgerId: string, companyGst?: string | null): string {
+  const last = bills.find((bill) => (
+    String(bill.ledger_id) === ledgerId
+    && bill.voucher_type === 'sales'
+    && bill.status !== 'cancelled'
+    && Boolean(bill.place_of_supply)
+  ));
+  const code = last?.place_of_supply ?? '';
+  if (!STATE_CODES.has(code) || code === stateCode(companyGst)) return '';
+  return code;
+}
+
+/**
+ * Lookups of customers' last place of supply. Only the newest one may answer:
+ * picking another customer or a state by hand cancels any still running, so a
+ * slow answer never overwrites what the user chose or lands on another
+ * customer. A failed lookup changes nothing.
+ */
+export function lastPlaceOfSupplyLookups() {
+  let current = 0;
+  return {
+    cancel() {
+      current += 1;
+    },
+    async run({
+      ledgerId,
+      companyGst,
+      fetchBills,
+      currentChoice,
+      apply,
+    }: {
+      ledgerId: string;
+      companyGst?: string | null;
+      fetchBills: (ledgerId: string) => Promise<LastSaleBill[]>;
+      /** The place of supply chosen at the moment the answer comes. */
+      currentChoice: () => PlaceOfSupplyChoice | null;
+      apply: (choice: PlaceOfSupplyChoice) => void;
+    }): Promise<void> {
+      current += 1;
+      const token = current;
+      let code: string;
+      try {
+        code = lastBillPlaceOfSupply(await fetchBills(ledgerId), ledgerId, companyGst);
+      } catch {
+        return;
+      }
+      if (token !== current || !code) return;
+      const choice = currentChoice();
+      if (choice && choice.ledgerId === ledgerId) return;
+      apply({ ledgerId, code });
+    },
+  };
+}
+
+/** The hint shows while the place of supply is still the one taken from the last bill. */
+export function showsLastBillHint(
+  prefill: PlaceOfSupplyChoice | null,
+  choice: PlaceOfSupplyChoice | null,
+  ledgerId: string,
+): boolean {
+  return Boolean(
+    prefill && choice && ledgerId
+    && prefill.ledgerId === ledgerId && choice.ledgerId === ledgerId && choice.code === prefill.code,
+  );
+}

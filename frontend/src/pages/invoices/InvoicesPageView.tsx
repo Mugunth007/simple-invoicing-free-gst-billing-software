@@ -20,14 +20,14 @@ import { computeInvoiceTotals, computeLineTotal, gstHeads, priceColumnLabel, pri
 import { tcsLabel } from '../../utils/tcs';
 import { toIsoDate } from '../../utils/dateRanges';
 import { isInterstateSupply } from '../../utils/invoiceTax';
-import { isInterstatePlaceOfSupply, resolvePlaceOfSupply, stalePlaceOfSupplyWarning, type PlaceOfSupplyChoice } from '../../utils/gstStates';
+import { LAST_BILL_PLACE_OF_SUPPLY_HINT, isInterstatePlaceOfSupply, lastPlaceOfSupplyLookups, looksUpLastPlaceOfSupply, resolvePlaceOfSupply, showsLastBillHint, stalePlaceOfSupplyWarning, type PlaceOfSupplyChoice } from '../../utils/gstStates';
 import PlaceOfSupplyField from '../../components/PlaceOfSupplyField';
 import { createDueDateFormState, formatInvoiceDateLabel, resolveDueDate, type DueDateMode } from '../../utils/invoiceDueDate.ts';
 import { readInvoiceComposerPrefs, updateInvoiceComposerPrefs } from '../../utils/invoiceComposerPrefs.ts';
 import { useFY } from '../../context/FYContext';
 import FYDateWarning from '../../components/FYDateWarning';
 import { useShortcuts } from '../../context/ShortcutsContext';
-import { fetchBillsDueToRepeat, fetchInvoiceById, fetchInvoiceComposerData, fetchLedgerAddresses, fetchTcsSections } from '../../features/invoices/api';
+import { fetchBillsDueToRepeat, fetchInvoiceById, fetchInvoiceComposerData, fetchLastSalesBill, fetchLedgerAddresses, fetchTcsSections } from '../../features/invoices/api';
 import RepeatControl from './components/RepeatControl';
 import {
   DUE_CARD_ID,
@@ -253,6 +253,15 @@ export default function InvoicesPage() {
   const [placeOfSupplyChoice, setPlaceOfSupplyChoice] = useState<PlaceOfSupplyChoice | null>(null);
   // What the invoice being edited or duplicated was saved with.
   const [savedPlaceOfSupply, setSavedPlaceOfSupply] = useState<PlaceOfSupplyChoice | null>(null);
+  /* The place of supply taken from the customer's last sales bill (#1463), for a
+     customer with no GSTIN. It is set as placeOfSupplyChoice too; this copy says
+     where it came from, so the hint shows until the user picks a state. */
+  const [lastBillPlace, setLastBillPlace] = useState<PlaceOfSupplyChoice | null>(null);
+  const lastPlaceLookupsRef = useRef(lastPlaceOfSupplyLookups());
+  const placeOfSupplyChoiceRef = useRef(placeOfSupplyChoice);
+  useEffect(() => {
+    placeOfSupplyChoiceRef.current = placeOfSupplyChoice;
+  }, [placeOfSupplyChoice]);
   const [dueDateMode, setDueDateMode] = useState<DueDateMode>(initialPrefs.dueDateMode);
   const [dueDate, setDueDate] = useState('');
   const [dueDateDays, setDueDateDays] = useState(initialPrefs.dueDateDays);
@@ -615,6 +624,33 @@ export default function InvoicesPage() {
     placeOfSupply,
     selectedLedger?.gst,
   );
+  const lastPlaceLookupWanted = looksUpLastPlaceOfSupply({
+    voucherType,
+    editing: editingInvoiceId !== null || editingQuotation !== null,
+    companyGst: company?.gst,
+    ledgerId: selectedLedgerId,
+    ledgerGst: selectedLedger ? (selectedLedger.gst ?? null) : undefined,
+    choice: placeOfSupplyChoice,
+  });
+  /* A customer with no GSTIN starts at the place of supply of their last sales
+     bill (#1463). A change of customer, or anything that sets the place of
+     supply first, cancels a lookup still running; a failed one changes nothing. */
+  useEffect(() => {
+    const lookups = lastPlaceLookupsRef.current;
+    if (!lastPlaceLookupWanted) return undefined;
+    void lookups.run({
+      ledgerId: selectedLedgerId,
+      companyGst: company?.gst,
+      fetchBills: fetchLastSalesBill,
+      currentChoice: () => placeOfSupplyChoiceRef.current,
+      apply: (choice) => {
+        placeOfSupplyChoiceRef.current = choice;
+        setPlaceOfSupplyChoice(choice);
+        setLastBillPlace(choice);
+      },
+    });
+    return () => lookups.cancel();
+  }, [lastPlaceLookupWanted, selectedLedgerId, company?.gst]);
   const composerInterstateSupply = voucherType === 'sales' && placeOfSupply
     ? isInterstatePlaceOfSupply(placeOfSupply, company?.gst)
     : isInterstateSupply(company?.gst, selectedLedger?.gst);
@@ -1486,6 +1522,8 @@ export default function InvoicesPage() {
     setInvoiceDate(toIsoDate(new Date()));
     setPlaceOfSupplyChoice(null);
     setSavedPlaceOfSupply(null);
+    setLastBillPlace(null);
+    lastPlaceLookupsRef.current.cancel();
     setDueDateMode(prefs.dueDateMode);
     setDueDate('');
     setDueDateDays(prefs.dueDateDays);
@@ -2581,11 +2619,16 @@ export default function InvoicesPage() {
                   id="invoice-place-of-supply"
                   value={placeOfSupply}
                   onChange={(code) => {
+                    // A state picked by hand: no lookup still running may replace it, and the hint goes.
+                    lastPlaceLookupsRef.current.cancel();
+                    placeOfSupplyChoiceRef.current = { ledgerId: selectedLedgerId, code };
+                    setLastBillPlace(null);
                     setPlaceOfSupplyChoice({ ledgerId: selectedLedgerId, code });
                     // The field stays while it is in use, even when set back to the default.
                     setPlaceOfSupplyChangeFor(selectedLedgerId);
                   }}
                   warning={placeOfSupplyWarning}
+                  hint={showsLastBillHint(lastBillPlace, placeOfSupplyChoice, selectedLedgerId) ? LAST_BILL_PLACE_OF_SUPPLY_HINT : null}
                 />
               ) : null}
 

@@ -189,6 +189,14 @@ def test_missing_hsn_is_reported():
     assert errors and "missing HSN/SAC" in errors[0].message
 
 
+def test_missing_hsn_is_not_called_a_services_only_bill():
+    challan = make_challan()
+    challan.items[0].hsn_sac = None
+    errors = validate_invoice(challan, challan.items, {5: Product(id=5, name="Widget", sku="W")})
+    assert any("missing HSN/SAC" in e.message and "Catalogue" in e.message for e in errors)
+    assert not any("only has services" in e.message for e in errors)
+
+
 def test_services_only_challan_says_challan():
     challan = make_challan()
     challan.items[0].hsn_sac = "998313"

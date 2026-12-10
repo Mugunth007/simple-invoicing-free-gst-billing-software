@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileSpreadsheet } from 'lucide-react';
+import { Download, FileSpreadsheet, Link2, Share2 } from 'lucide-react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { getApiErrorMessage } from '../api/client';
 import type { CompanyProfile } from '../types/api';
@@ -11,6 +11,8 @@ import DateRangePresets from '../components/DateRangePresets';
 import EmptyState from '../components/EmptyState';
 import Pagination from '../components/Pagination';
 import ReceiptModal from '../components/ReceiptModal';
+import ShareModal from '../components/ShareModal';
+import PublicLinksDialog from '../components/PublicLinksDialog';
 import StatusToasts from '../components/StatusToasts';
 import useMediaQuery, { NARROW_QUERY } from '../hooks/useMediaQuery';
 import formatCurrency, { formatDate, plural } from '../utils/formatting';
@@ -19,11 +21,14 @@ import {
   BILL_STATUS_OPTIONS,
   BILLS_PAGE_SIZE,
   CSV_DOWNLOAD_ERROR,
+  PDF_DOWNLOAD_ERROR,
   NO_SALES_PERSON,
   billsTitle,
   buildSalesReportParams,
   canRecordPayments,
+  canShareReports,
   downloadSalesReportCsv,
+  downloadSalesReportPdf,
   exportsDisabled,
   fetchPersonBills,
   fetchReportSalesPersons,
@@ -33,6 +38,9 @@ import {
   parseSalesReportFilters,
   paymentStatusChip,
   personLabel,
+  reportShareIntro,
+  reportShareLabel,
+  reportShareMessage,
   isReversedRange,
   REVERSED_RANGE_MESSAGE,
   CREDIT_TDS_HINT,
@@ -77,21 +85,56 @@ export function BillStatusChips({ value, onChange }: { value: BillStatusFilter; 
 }
 
 /**
- * The panel's buttons (#1551). Export CSV now; Export PDF joins it here. At the
- * right of the panel header on a desktop, a two-column grid under the chips on a
- * phone. While one downloads, every button is off and it says `Downloading…`.
+ * The panel's buttons (#1551): Export PDF, then Export CSV. At the right of the
+ * panel header on a desktop, a two-column grid under the chips on a phone. While
+ * one downloads, every button is off and the clicked one says `Downloading…`.
  */
 export function ReportActions({
   downloading,
   disabled,
+  onExportPdf,
   onExportCsv,
+  onShare,
+  onShowLinks,
 }: {
-  downloading: 'csv' | null;
+  downloading: 'pdf' | 'csv' | null;
   disabled: boolean;
+  onExportPdf: () => void;
   onExportCsv: () => void;
+  /** Only given to an admin or manager looking at one sales person. */
+  onShare?: () => void;
+  /** Lists the live links to this person's reports, to revoke one. Same audience as Share. */
+  onShowLinks?: () => void;
 }) {
   return (
     <div className="sales-person-report__actions">
+      {onShare ? (
+        <button
+          type="button"
+          className="button button--primary button--small"
+          disabled={disabled || downloading !== null}
+          onClick={onShare}
+        >
+          <Share2 size={16} aria-hidden="true" />
+          Share
+        </button>
+      ) : null}
+      {onShowLinks ? (
+        <button type="button" className="button button--ghost button--small" onClick={onShowLinks}>
+          <Link2 size={16} aria-hidden="true" />
+          Public links
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="button button--ghost button--small"
+        disabled={disabled || downloading !== null}
+        aria-busy={downloading === 'pdf' || undefined}
+        onClick={onExportPdf}
+      >
+        <Download size={16} aria-hidden="true" />
+        {downloading === 'pdf' ? 'Downloading…' : 'Export PDF'}
+      </button>
       <button
         type="button"
         className="button button--ghost button--small"
@@ -362,12 +405,15 @@ export default function SalesByPersonPage() {
   const [paymentBill, setPaymentBill] = useState<PersonBill | null>(null);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
-  const [downloading, setDownloading] = useState<'csv' | null>(null);
+  const [downloading, setDownloading] = useState<'pdf' | 'csv' | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [showingLinks, setShowingLinks] = useState(false);
 
   const presets = useMemo(() => salesReportPresets(activeFY), [activeFY]);
   const fyPreset = presets.find((preset) => preset.key === 'fy');
   const reversed = isReversedRange(range);
   const canRecord = canRecordPayments(companyRole ?? userRole);
+  const canShare = canShareReports(companyRole ?? userRole);
 
   // The sidebar's key: one request, and a Settings change shows here too.
   const companyQuery = useQuery({
@@ -410,6 +456,7 @@ export default function SalesByPersonPage() {
 
   const currencyCode = companyQuery.data?.currency_code || 'INR';
   const persons = personsQuery.data ?? [];
+  const sharedPerson = typeof person === 'number' ? persons.find((candidate) => candidate.id === person) : undefined;
 
   // Pushed, not replaced: Back returns to the previous person, range or chip.
   // The chip is kept unless a new one is given, so "See bills" keeps it.
@@ -423,12 +470,12 @@ export default function SalesByPersonPage() {
     void queryClient.invalidateQueries({ queryKey: ['sales-persons'] });
   }
 
-  async function exportCsv() {
-    setDownloading('csv');
+  async function exportFile(format: 'pdf' | 'csv') {
+    setDownloading(format);
     try {
-      await downloadSalesReportCsv(person, range, status);
+      await (format === 'pdf' ? downloadSalesReportPdf : downloadSalesReportCsv)(person, range, status);
     } catch {
-      setError(CSV_DOWNLOAD_ERROR);
+      setError(format === 'pdf' ? PDF_DOWNLOAD_ERROR : CSV_DOWNLOAD_ERROR);
     } finally {
       setDownloading(null);
     }
@@ -641,12 +688,40 @@ export default function SalesByPersonPage() {
             <ReportActions
               downloading={downloading}
               disabled={!activeQuery.data || exportsDisabled(person, billsQuery.data)}
-              onExportCsv={() => { void exportCsv(); }}
+              onExportPdf={() => { void exportFile('pdf'); }}
+              onExportCsv={() => { void exportFile('csv'); }}
+              onShare={canShare && typeof person === 'number' ? () => setSharing(true) : undefined}
+              onShowLinks={canShare && typeof person === 'number' ? () => setShowingLinks(true) : undefined}
             />
           ) : null}
           {body}
         </article>
       </section>
+
+      {sharing && typeof person === 'number' ? (
+        <ShareModal
+          resourceType="sales_report"
+          resourceId={person}
+          label={reportShareLabel(sharedPerson?.name ?? '')}
+          intro={reportShareIntro(sharedPerson?.name ?? '', range, status)}
+          messageLead={reportShareMessage(sharedPerson?.name ?? '', companyQuery.data?.name, range, status)}
+          fromDate={range.fromDate}
+          toDate={range.toDate}
+          status={status}
+          phone={sharedPerson?.phone}
+          recipient={{ name: sharedPerson?.name ?? '', settingsPath: SALES_PERSONS_SETTINGS_PATH }}
+          onClose={() => setSharing(false)}
+        />
+      ) : null}
+
+      {showingLinks && typeof person === 'number' ? (
+        <PublicLinksDialog
+          resourceType="sales_report"
+          resourceId={person}
+          title={sharedPerson?.name ?? ''}
+          onClose={() => setShowingLinks(false)}
+        />
+      ) : null}
 
       {paymentBill && paymentBill.ledger_id ? (
         <ReceiptModal

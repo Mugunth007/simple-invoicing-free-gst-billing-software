@@ -20,6 +20,7 @@ from src.api.deps import get_active_company, get_current_user, require_company_r
 from src.api.pagination import MAX_PAGE
 from src.api.search import contains_pattern
 from src.core.analytics import distinct_id_for, track
+from src.core.csv_safety import csv_text
 from src.db.session import get_db
 from src.models.buyer import Buyer as Ledger
 from src.models.company import CompanyProfile
@@ -956,10 +957,10 @@ def download_day_book_csv(
     for entry in day_book_data.entries:
       writer.writerow([
         entry.date.date().isoformat(),
-        entry.voucher_type,
-        entry.reference_number or "",
-        entry.ledger_name,
-        entry.particulars,
+        csv_text(entry.voucher_type),
+        csv_text(entry.reference_number),
+        csv_text(entry.ledger_name),
+        csv_text(entry.particulars),
         f"{entry.debit:.2f}" if entry.debit > 0 else "",
         f"{entry.credit:.2f}" if entry.credit > 0 else "",
       ])
@@ -993,10 +994,10 @@ def _tax_ledger_csv(entries: list[TaxLedgerEntry]) -> str:
         )
         writer.writerow([
             entry.date.date().isoformat(),
-            entry.reference_number,
-            entry.voucher_type,
-            entry.ledger_name,
-            entry.ledger_gst or "",
+            csv_text(entry.reference_number),
+            csv_text(entry.voucher_type),
+            csv_text(entry.ledger_name),
+            csv_text(entry.ledger_gst),
             f"{entry.taxable_amount:.2f}",
             f"{entry.debit_cgst + entry.credit_cgst:.2f}",
             f"{entry.debit_sgst + entry.credit_sgst:.2f}",
@@ -1622,9 +1623,9 @@ def download_ledger_statement_csv(
         balance += Decimal(str(entry.debit)) - Decimal(str(entry.credit))
         writer.writerow([
             entry.date.date().isoformat(),
-            entry.voucher_type,
-            entry.reference_number or "",
-            entry.particulars,
+            csv_text(entry.voucher_type),
+            csv_text(entry.reference_number),
+            csv_text(entry.particulars),
             f"{entry.debit:.2f}" if entry.debit > 0 else "",
             f"{entry.credit:.2f}" if entry.credit > 0 else "",
             *_statement_balance_cells(balance),
@@ -2995,14 +2996,18 @@ def gstr1_validate(
 
         # HSN checks
         for item in inv.items:
-            product_name = product_names.get(item.product_id, "").strip() or "an unnamed item"
+            product_name = product_names.get(item.product_id, "").strip() or (item.description or "").strip() or "an unnamed item"
             hsn_err = _validate_hsn(item.hsn_sac)
             if hsn_err:
+                is_missing_hsn = hsn_err == "Missing HSN"
                 errors.append(Gstr1ValidationError(
                     invoice_number=inv_num,
                     field=f"HSN ({product_name})",
                     message=hsn_err,
                     severity="error",
+                    product_id=item.product_id if is_missing_hsn else None,
+                    item_name=product_name if is_missing_hsn else None,
+                    code="missing_hsn" if is_missing_hsn else None,
                 ))
 
             off_list = _hsn_off_gst_list(item.hsn_sac)
@@ -3552,16 +3557,16 @@ def gstr1_export_csv(
         writer.writerow([
             "Table 13 only (zero value)" if _is_zero_value_invoice(inv) else section,
             inv.invoice_date.date().isoformat() if inv.invoice_date else "",
-            inv.invoice_number or f"INV-{inv.id}",
-            inv.ledger_name or "",
-            gstin,
-            hsns,
+            csv_text(inv.invoice_number or f"INV-{inv.id}"),
+            csv_text(inv.ledger_name),
+            csv_text(gstin),
+            csv_text(hsns),
             f"{float(inv.taxable_amount or 0):.2f}",
             f"{float(inv.cgst_amount or 0):.2f}",
             f"{float(inv.sgst_amount or 0):.2f}",
             f"{float(inv.igst_amount or 0):.2f}",
             f"{float(inv.total_amount or 0):.2f}",
-            pos,
+            csv_text(pos),
         ])
 
     # Notes are negative, so a column adds up to what the return files.
@@ -3573,16 +3578,16 @@ def gstr1_export_csv(
         writer.writerow([
             "B2CS (credit note)" if section == "B2CS" else section,
             cn.credit_note_date.date().isoformat() if cn.credit_note_date else "",
-            cn.credit_note_number or f"CN-{cn.id}",
-            (original.ledger_name if original else "") or "",
-            ctin,
-            _joined_hsns(_note_item_hsn(item) for item in cn.items),
+            csv_text(cn.credit_note_number or f"CN-{cn.id}"),
+            csv_text(original.ledger_name if original else ""),
+            csv_text(ctin),
+            csv_text(_joined_hsns(_note_item_hsn(item) for item in cn.items)),
             f"{_round_amount(-float(cn.taxable_amount or 0)):.2f}",
             f"{_round_amount(-float(cn.cgst_amount or 0)):.2f}",
             f"{_round_amount(-float(cn.sgst_amount or 0)):.2f}",
             f"{_round_amount(-float(cn.igst_amount or 0)):.2f}",
             f"{_round_amount(-float(cn.total_amount or 0)):.2f}",
-            pos,
+            csv_text(pos),
         ])
 
     csv_bytes = csv_buffer.getvalue().encode("utf-8-sig")

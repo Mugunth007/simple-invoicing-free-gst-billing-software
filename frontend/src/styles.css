@@ -1342,6 +1342,83 @@ input[type='radio'] {
   font-size: 0.95rem;
 }
 
+/* ── Export bills dialog (#1579) ──────────────────────────────────── */
+/* The two cards that pick the file: a radio, a title and a line under it. */
+.export-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.export-choice--on {
+  border-color: rgb(var(--rgb-accent) / 0.42);
+  background: rgb(var(--rgb-accent) / 0.1);
+}
+
+/* `.field label` sets 0.92rem bold on a label; the title and hint below set their own. */
+.export-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.export-choice__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.export-choice__title,
+.export-choice__hint {
+  font-size: 1rem;
+}
+
+.export-choice__title {
+  font-weight: 700;
+}
+
+.export-choice__hint {
+  font-weight: 400;
+}
+
+.modal-panel.modal-panel--export {
+  width: min(520px, 100%);
+}
+
+/* The 44px chip is for a thumb; on a wide screen the dialog uses the small chip. */
+@media (min-width: 721px) {
+  .modal-panel--export .scope-preset--tap {
+    min-height: 0;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+  }
+}
+
+/* From and To side by side, also on a phone where .field-grid is one column. */
+.export-dialog__dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+/* Download and Cancel stay side by side, even on a phone where .button-row stacks. */
+.export-dialog__actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .export-dialog__actions .button {
+    flex: 1 1 auto;
+  }
+}
+
 /* ── Step rail ────────────────────────────────────────────────────── */
 /* Where you are in a multi-step return. As a tab inside the tax ledger the
    GSTR-1 wizard had no such marker at all: each step replaced the one before
@@ -2348,6 +2425,13 @@ input[type='radio'] {
   transform: none;
 }
 
+.button[aria-disabled="true"] {
+  opacity: 0.45;
+  filter: saturate(0.35);
+  cursor: not-allowed;
+  transform: none;
+}
+
 .button:disabled.is-busy {
   /* Busy is not dead: a button waiting on the server keeps its colour (#963). */
   opacity: 1;
@@ -2639,6 +2723,10 @@ input[type='radio'] {
   .toast {
     padding: 10px 12px;
     border-radius: 14px;
+  }
+
+  .toast__action {
+    min-height: 44px;
   }
 
   .toast-stack--app {
@@ -3508,6 +3596,27 @@ a.invoice-row {
 .invoice-row__actions-group {
   display: flex;
   gap: 4px;
+}
+
+.invoice-row__actions-group--restricted {
+  flex-wrap: wrap;
+}
+
+.invoice-row__actions-group--restricted > .table-subtext {
+  flex-basis: 100%;
+}
+
+@media (min-width: 721px) {
+  .invoice-row__actions-group--restricted {
+    flex-direction: column;
+    align-items: flex-end;
+    max-width: 180px;
+    text-align: right;
+  }
+
+  .invoice-row__actions-group--restricted > .table-subtext {
+    flex-basis: auto;
+  }
 }
 
 .invoice-row__aside {
@@ -10587,6 +10696,30 @@ a.ledger-chip:focus-visible {
   }
 }
 
+/* "Saved. Next: create your first invoice." above the company form's save row (#1648). */
+.form-save-next {
+  margin-top: 12px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid rgb(var(--rgb-accent) / 0.28);
+  border-radius: 14px;
+  background: rgb(var(--rgb-accent) / 0.1);
+  color: var(--text);
+}
+
+.form-save-next__text {
+  margin: 0 0 8px;
+}
+
+.form-save-next__button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  text-decoration: none;
+}
+
 /* The company form's save row. While there are unsaved edits it sticks to the
    bottom of the screen, so Save stays in reach on a long form and is plainly the
    thing to press. */
@@ -11367,6 +11500,70 @@ a.ledger-chip:focus-visible {
   .credit-line__name,
   .credit-line__error {
     grid-column: 1 / -1;
+  }
+}
+
+/* The serials of a serial-tracked return line (#1603): the units that went out
+   on this bill, ticked to say which ones came back. Full width under the line's
+   name / total / Credit qty row; the rows reuse the serial picker's classes. */
+.credit-serials {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Floated so the counter can sit on the heading's line: a legend does not
+   take part in the fieldset's flex or grid layout. */
+.credit-serials__legend {
+  float: left;
+  /* Room for the counter on the right, so a long heading wraps beside it. */
+  max-width: calc(100% - 7.5rem);
+  padding: 0;
+  font-weight: 700;
+}
+
+.credit-serials__count {
+  float: right;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.credit-serials__list,
+.credit-serials__status {
+  clear: both;
+}
+
+.credit-serials__list {
+  padding-top: 8px;
+}
+
+.credit-serials > p {
+  margin: 8px 0 0;
+}
+
+.credit-serials__hint {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.credit-serials .serial-picker__row.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 720px) {
+  /* The picker's rows stack to one column on a phone; here the checkbox keeps
+     its column and the reason goes on a second line under the number. */
+  .credit-serials .serial-picker__row {
+    grid-template-columns: 20px minmax(0, 1fr);
+    row-gap: 0;
+    min-height: 44px;
+  }
+
+  .credit-serials .serial-picker__meta {
+    grid-column: 2;
   }
 }
 
@@ -12586,5 +12783,121 @@ a.ledger-chip:focus-visible {
   }
   .scope-bar__actions .paper-picker__select {
     min-height: 44px;
+  }
+}
+
+/* GSTR-1 validation results (#1602): after a check that starts by itself the heading is
+   scrolled to the top, so keep it just under the sticky app header and, from 721px up,
+   the sticky scope bar (on a phone the scope bar scrolls away with the page). */
+.gstr1-results-title {
+  scroll-margin-top: calc(var(--app-header-height) + var(--scope-bar-h, 0px) + 8px);
+}
+@media (max-width: 720px) {
+  .gstr1-results-title {
+    scroll-margin-top: calc(var(--app-header-height) + 8px);
+  }
+}
+
+/* GSTR-1 missing HSN export panel (#1592). */
+.gstr1-missing-hsn-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text);
+}
+
+.gstr1-missing-hsn-panel__title {
+  margin: 0;
+  color: var(--danger);
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.gstr1-missing-hsn-panel__intro,
+.gstr1-missing-hsn-panel__footer {
+  margin: 0;
+  color: var(--text);
+}
+
+.gstr1-missing-hsn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.gstr1-missing-hsn-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.9fr);
+  align-items: start;
+  gap: 4px 16px;
+  padding: 6px 0;
+  border-top: 1px solid rgb(var(--rgb-danger) / 0.18);
+}
+
+.gstr1-missing-hsn-row__name {
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+}
+
+.gstr1-missing-hsn-item-link {
+  display: -webkit-box;
+  max-width: 100%;
+  color: var(--accent);
+  font-weight: 800;
+  line-height: 1.35;
+  text-decoration: underline;
+  overflow-wrap: normal;
+  word-break: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.gstr1-missing-hsn-item-name {
+  display: block;
+  max-width: 100%;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gstr1-missing-hsn-row__bills {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.gstr1-missing-hsn-show {
+  min-height: 44px;
+  align-self: flex-start;
+}
+
+.gstr1-missing-hsn-check {
+  min-height: 44px;
+  align-self: flex-start;
+}
+
+@media (max-width: 767px) {
+  .gstr1-missing-hsn-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .gstr1-missing-hsn-row__bills {
+    text-align: left;
+  }
+}
+
+/* GSTR-1 validation results (#1602): after a check that starts by itself the heading is
+   scrolled to just under the sticky app header and, from 721px up, the sticky scope bar. */
+.gstr1-results-title {
+  scroll-margin-top: calc(var(--app-header-height) + var(--scope-bar-h, 0px) + 8px);
+}
+@media (max-width: 720px) {
+  .gstr1-results-title {
+    scroll-margin-top: calc(var(--app-header-height) + 8px);
   }
 }

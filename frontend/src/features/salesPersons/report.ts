@@ -11,7 +11,7 @@ import { buildRangePresets, toIsoDate, type DateRange, type RangePreset } from '
  */
 
 /** A name in the company's list (#1456). Removed ones are inactive, never deleted. */
-export type ReportSalesPerson = { id: number; name: string; is_active: boolean };
+export type ReportSalesPerson = { id: number; name: string; is_active: boolean; phone?: string | null };
 
 /** The company setting (#1456) the sidebar and this page read. */
 export type SalesPersonsSetting = { enable_sales_persons?: boolean };
@@ -111,12 +111,18 @@ export async function fetchPersonBills(
   return res.data;
 }
 
-// ── Export CSV (#1551) ───────────────────────────────────────────────────────
+// ── Export CSV and PDF (#1551) ───────────────────────────────────────────────
+
+export type ExportFormat = 'pdf' | 'csv';
 
 /** What is on screen: the all-persons summary, or one person's bills (also No sales person). */
-export function salesReportCsvPath(person: PersonFilter): string {
-  return person === 'all' ? '/sales-persons/summary/export' : `/sales-persons/${person}/invoices/export`;
+export function salesReportExportPath(person: PersonFilter, format: ExportFormat): string {
+  const kind = format === 'pdf' ? 'pdf' : 'export';
+  return person === 'all' ? `/sales-persons/summary/${kind}` : `/sales-persons/${person}/invoices/${kind}`;
 }
+
+export const salesReportCsvPath = (person: PersonFilter) => salesReportExportPath(person, 'csv');
+export const salesReportPdfPath = (person: PersonFilter) => salesReportExportPath(person, 'pdf');
 
 /** The server's file name from `Content-Disposition`, or the fallback. */
 export function filenameFromDisposition(disposition: string | null | undefined, fallback: string): string {
@@ -129,16 +135,22 @@ export function exportsDisabled(person: PersonFilter, bills: PersonBills | undef
 }
 
 export const CSV_DOWNLOAD_ERROR = 'Couldn’t download the CSV. Try again.';
+export const PDF_DOWNLOAD_ERROR = 'Couldn’t download the PDF. Try again.';
 
 /** Every page, the same dates, chip and order as the screen, made by the server. */
-export async function downloadSalesReportCsv(person: PersonFilter, range: DateRange, status: BillStatusFilter): Promise<void> {
-  const response = await api.get(salesReportCsvPath(person), {
+async function downloadSalesReport(
+  person: PersonFilter,
+  range: DateRange,
+  status: BillStatusFilter,
+  format: ExportFormat,
+): Promise<void> {
+  const response = await api.get(salesReportExportPath(person, format), {
     params: { date_from: range.fromDate, date_to: range.toDate, status },
     responseType: 'blob',
   });
   const filename = filenameFromDisposition(
     String(response.headers?.['content-disposition'] ?? ''),
-    `sales_by_person_${range.fromDate}_${range.toDate}.csv`,
+    `sales_by_person_${range.fromDate}_${range.toDate}.${format}`,
   );
   const url = window.URL.createObjectURL(response.data as Blob);
   try {
@@ -152,6 +164,12 @@ export async function downloadSalesReportCsv(person: PersonFilter, range: DateRa
     window.URL.revokeObjectURL(url);
   }
 }
+
+export const downloadSalesReportCsv = (person: PersonFilter, range: DateRange, status: BillStatusFilter) =>
+  downloadSalesReport(person, range, status, 'csv');
+
+export const downloadSalesReportPdf = (person: PersonFilter, range: DateRange, status: BillStatusFilter) =>
+  downloadSalesReport(person, range, status, 'pdf');
 
 // ── Dates ────────────────────────────────────────────────────────────────────
 
@@ -329,4 +347,51 @@ export function noBillsMessage(
   }
   if (person === 'none') return `Every bill between ${betweenLabel(range)} has a sales person.`;
   return `No bills for ${personLabel(person, persons)} between ${betweenLabel(range)}.`;
+}
+
+// ── Share on WhatsApp (#1551) ────────────────────────────────────────────────
+
+/** Admin and manager only: staff can view and export, but not share. The server checks the same. */
+export function canShareReports(role: string | null | undefined): boolean {
+  return role === 'admin' || role === 'manager';
+}
+
+/** `1 Dec 2026`: always with the year. */
+function dayYear(iso: string): string {
+  return `${dayMonth(iso)} ${iso.slice(0, 4)}`;
+}
+
+const SHARE_BILLS_WORDS: Record<BillStatusFilter, string> = { all: 'bills', paid: 'paid bills', unpaid: 'unpaid bills' };
+
+/** The share dialog's header: `Sales report: Ravi Kumar`. */
+export function reportShareLabel(name: string): string {
+  return `Sales report: ${name}`;
+}
+
+/** The sentence under the dialog title: names the person, dates and filter the link is fixed to. */
+export function reportShareIntro(name: string, range: DateRange, status: BillStatusFilter): string {
+  return (
+    `Anyone with this link can view this report, with no sign-in. It shows ${name}’s ${SHARE_BILLS_WORDS[status]} ` +
+    `from ${dayYear(range.fromDate)} to ${dayYear(range.toDate)}, with current figures. ` +
+    'Another date range or filter makes a new link. Revoke it here to stop it working.'
+  );
+}
+
+/**
+ * The WhatsApp text above the link. It names the business and the period and has
+ * no amount: the page is live, so an amount in the chat would go out of date.
+ */
+export function reportShareMessage(
+  name: string,
+  companyName: string | null | undefined,
+  range: DateRange,
+  status: BillStatusFilter,
+): string {
+  const business = companyName?.trim();
+  const dates = `${dayYear(range.fromDate)} to ${dayYear(range.toDate)}`;
+  return [
+    `Sales report for ${name}${business ? ` from ${business}` : ''}`,
+    status === 'all' ? dates : `${dates}, ${SHARE_BILLS_WORDS[status]}`,
+    'Open it to see each bill and download the PDF:',
+  ].join('\n');
 }

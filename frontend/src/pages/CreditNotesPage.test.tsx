@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import CreditNotesPage from './CreditNotesPage';
+import CreditNotesPage, {
+  clearInvoiceSearchParam,
+  nextCreditNoteSearchParams,
+  preloadedInvoiceIds,
+} from './CreditNotesPage';
 import CreditNotesList, { EMPTY_FILTERED, EMPTY_NO_NOTES } from './credit-notes/CreditNotesList';
 import type { CreditNote } from '../types/api';
 
@@ -78,10 +82,47 @@ describe('CreditNotesPage', () => {
     expect(renderPage()).not.toContain('credit-note-form-title');
   });
 
-  it.each(['/credit-notes?invoice=5', '/credit-notes?ledger=3'])('opens the form for %s', (entry) => {
+  it.each(['/credit-notes?invoice=5', '/credit-notes?ledger=3', '/credit-notes?ledger=3&invoice=5'])('opens the form for %s', (entry) => {
     const html = renderPage(entry);
     expect(html).toContain('credit-note-form-title');
     expect(html).toContain('modal-panel--credit-note-form');
+  });
+});
+
+describe('credit-note create guidance (issue 1582)', () => {
+  const source = readFileSync(new URL('./CreditNotesPage.tsx', import.meta.url), 'utf8');
+  const blockerSource = readFileSync(new URL('../utils/creditNoteCreateBlocker.ts', import.meta.url), 'utf8');
+
+  it('keeps the incomplete create button reachable and connects it to the status hint', () => {
+    expect(source).toContain('disabled={submitting}');
+    expect(source).toContain("aria-disabled={!submitting && createBlocker ? 'true' : undefined}");
+    expect(source).toContain("aria-describedby={!submitting && createBlocker ? 'credit-note-create-hint' : undefined}");
+    expect(source).toContain('id="credit-note-create-hint"');
+    expect(source).toContain('role="status"');
+    expect(source).toContain('className="button button--ghost"');
+  });
+
+  it('scrolls to and focuses the first missing field before returning from submit', () => {
+    expect(source).toMatch(/if \(createBlocker\) \{\s*const target = document\.getElementById\(createBlocker\.targetId\);\s*target\?\.scrollIntoView\(\{ block: 'center' \}\);\s*target\?\.focus\(\);\s*return;/);
+  });
+
+  it('routes customers without invoices back to the customer field', () => {
+    expect(source).toContain('hasAvailableInvoices: filteredInvoices.length > 0');
+    expect(blockerSource).toContain('targetId: \'credit-note-ledger\'');
+    expect(blockerSource).toContain('This ${noun} has no bills to credit. Pick another ${noun}.');
+  });
+
+  it('does not ask for a quantity when the selected invoice has no line inputs', () => {
+    expect(source).toContain('hasLineItems: selectedLineItems.length > 0');
+    expect(source).toContain('hasAmount: selectedLineItems.length > 0 && payloadItems.length > 0');
+  });
+
+  it('keeps the blocker as the only customer, invoice and amount guidance', () => {
+    expect(source).not.toContain('Pick a supplier before creating a credit note.');
+    expect(source).not.toContain('Pick a customer before creating a credit note.');
+    expect(source).not.toContain('Select at least one invoice.');
+    expect(source).not.toContain('Enter at least one discount amount.');
+    expect(source).not.toContain('Enter at least one quantity to give back.');
   });
 });
 
@@ -172,5 +213,105 @@ describe('the line rows validate inline (issue 1089)', () => {
   it('lays the rows out with the credit-line classes, not inline grid styles', () => {
     expect(source).toContain('className="credit-line"');
     expect(source).not.toContain('gridTemplateColumns');
+  });
+});
+
+describe('reloading a credit note opened from a bill keeps invoice= (issue 1614)', () => {
+  it('does not strip invoice= while the deep-linked invoice is still preloading', () => {
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: true,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [],
+    });
+    expect(next).toBeNull();
+  });
+
+  it('keeps ?ledger=3&invoice=5 unchanged once preload ticks the invoice', () => {
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [5],
+    });
+    expect(next).toBeNull();
+  });
+
+  it('adds ledger= when opened from an invoice-only link after preload finishes', () => {
+    const params = new URLSearchParams('invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [5],
+    });
+    expect(next?.get('ledger')).toBe('3');
+    expect(next?.get('invoice')).toBe('5');
+  });
+
+  it('removes invoice= once preload finishes and no bill is ticked (e.g. cancelled bill)', () => {
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [],
+    });
+    expect(next?.get('ledger')).toBe('3');
+    expect(next?.has('invoice')).toBe(false);
+  });
+
+  it('drops invoice= when two bills are ticked and restores it when back to one', () => {
+    const withOne = new URLSearchParams('ledger=3&invoice=5');
+    const withTwo = nextCreditNoteSearchParams(withOne, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [5, 6],
+    });
+    expect(withTwo?.get('ledger')).toBe('3');
+    expect(withTwo?.has('invoice')).toBe(false);
+
+    const backToOne = nextCreditNoteSearchParams(withTwo!, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [6],
+    });
+    expect(backToOne?.get('ledger')).toBe('3');
+    expect(backToOne?.get('invoice')).toBe('6');
+  });
+
+  it('does not tick a cancelled bill during preload and strips invoice= once preload finishes', () => {
+    const selected = preloadedInvoiceIds({ id: 5, status: 'cancelled' });
+    expect(selected).toEqual([]);
+
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: selected,
+    });
+    expect(next?.get('ledger')).toBe('3');
+    expect(next?.has('invoice')).toBe(false);
+  });
+
+  it('ticks an active bill during preload', () => {
+    expect(preloadedInvoiceIds({ id: 5, status: 'active' })).toEqual([5]);
+  });
+
+  it('strips invoice= on a missing bill both with and without ledger=', () => {
+    const withoutLedger = clearInvoiceSearchParam(new URLSearchParams('invoice=999999'));
+    expect(withoutLedger.toString()).toBe('');
+
+    const withLedger = clearInvoiceSearchParam(new URLSearchParams('ledger=3&invoice=999999'));
+    expect(withLedger.get('ledger')).toBe('3');
+    expect(withLedger.has('invoice')).toBe(false);
+
+    const unchanged = new URLSearchParams('ledger=3');
+    expect(clearInvoiceSearchParam(unchanged)).toBe(unchanged);
   });
 });
